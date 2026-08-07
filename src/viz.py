@@ -2,7 +2,15 @@
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 import numpy as np
+import imageio.v2 as imageio
+
+
+def _declutter_3d_ticks(ax):
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.set_major_locator(MaxNLocator(5))
+    ax.tick_params(labelsize=8)
 
 
 def plot_camera_rings(est_centers, true_centers, scale, out_path, title=""):
@@ -24,6 +32,7 @@ def plot_camera_rings(est_centers, true_centers, scale, out_path, title=""):
 
     all_pts = np.vstack([est, true])
     ax.set_box_aspect(np.ptp(all_pts, axis=0) + 1e-6)
+    _declutter_3d_ticks(ax)
     ax.set_title(title)
     ax.legend()
     fig.savefig(out_path, dpi=150)
@@ -52,9 +61,33 @@ def plot_point_cloud(points_3d, colors, out_path, title="", elev=-70, azim=-90):
     ax.scatter(points_3d[:, 0], points_3d[:, 1], points_3d[:, 2], c=c, s=2)
     ax.set_box_aspect(np.ptp(points_3d, axis=0) + 1e-6)
     ax.view_init(elev=elev, azim=azim)
+    _declutter_3d_ticks(ax)
     ax.set_title(title)
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
+
+
+def save_turntable_gif(points_3d, colors, out_path, n_frames=36, elev=-70, fps=12, point_size=1.5):
+    """Render the cloud rotating a full turn around the vertical axis and
+    save as an animated GIF -- the README's thumbnail."""
+    fig = plt.figure(figsize=(5, 5))
+    ax = fig.add_subplot(111, projection="3d")
+    c = colors / 255.0 if colors is not None else None
+    ax.scatter(points_3d[:, 0], points_3d[:, 1], points_3d[:, 2], c=c, s=point_size)
+    ax.set_box_aspect(np.ptp(points_3d, axis=0) + 1e-6)
+    ax.set_axis_off()
+    fig.tight_layout(pad=0)
+
+    frames = []
+    for i in range(n_frames):
+        ax.view_init(elev=elev, azim=360.0 * i / n_frames)
+        fig.canvas.draw()
+        w, h = fig.canvas.get_width_height()
+        frame = np.asarray(fig.canvas.buffer_rgba()).reshape(h, w, 4)[:, :, :3]
+        frames.append(frame)
+    plt.close(fig)
+
+    imageio.mimsave(out_path, frames, fps=fps, loop=0)
 
 
 def plot_error_before_after(err_before, err_after, out_path,

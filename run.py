@@ -248,9 +248,77 @@ def milestone5():
     print(f"Saved post-BA point cloud to {ply_path}")
 
 
+def full_pipeline(verbose=False):
+    """The complete pipeline: match, register incrementally, bundle-adjust.
+    Returns everything milestone 6's outputs are built from."""
+    names, gray, color, cams = io_utils.load_dataset(RING_DATA_DIR)
+    K = cams[names[0]]["K"]
+
+    kp, matches, ranked_pairs = build_matches_and_kp(gray)
+    recon, log = incremental.run_incremental(names, kp, matches, K, ranked_pairs, verbose=verbose)
+    ref_name = names[log[0][0]]
+
+    err_pre = recon.mean_reprojection_error()
+    rot_pre = evaluate.rotation_errors_deg(recon, cams, names, ref_name)
+
+    cameras_ba, points_ba, err_before, err_after = bundle.run_bundle_adjustment(
+        recon, log[0][0], max_nfev=60, verbose=verbose)
+    recon.cameras = cameras_ba
+    recon.points_3d = points_ba
+    rot_post = evaluate.rotation_errors_deg(recon, cams, names, ref_name)
+
+    stats = {
+        "n_images": len(names), "n_registered": len(recon.cameras),
+        "n_points": recon.n_points(),
+        "err_pre_ba": err_pre, "err_post_ba": err_after,
+        "rot_err_pre_ba": float(np.mean(list(rot_pre.values()))),
+        "rot_err_post_ba": float(np.mean(list(rot_post.values()))),
+    }
+    return names, color, cams, recon, log, stats
+
+
+def milestone6():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    names, color, cams, recon, log, stats = full_pipeline()
+    ref_name = names[log[0][0]]
+
+    print("Final pipeline results:")
+    for k, v in stats.items():
+        print(f"  {k}: {v}")
+
+    colors = recon.sample_colors(color)
+    points_3d = np.asarray(recon.points_3d)
+    points_3d, colors = triangulate.remove_statistical_outliers(points_3d, colors)
+    print(f"Kept {len(points_3d)}/{stats['n_points']} points after outlier removal")
+
+    ply_path = os.path.join(OUT_DIR, "final_cloud.ply")
+    triangulate.write_ply(ply_path, points_3d, colors)
+    print(f"Saved final colored point cloud to {ply_path}")
+
+    gif_path = os.path.join(OUT_DIR, "turntable.gif")
+    viz.save_turntable_gif(points_3d, colors, gif_path)
+    print(f"Saved turntable GIF to {gif_path}")
+
+    true_poses = evaluate.true_poses_in_ref_frame(cams, names, ref_name)
+    est_centers = recon.camera_centers()
+    true_centers = {i: true_poses[names[i]]["C"] for i in recon.cameras}
+    scale = evaluate.fit_scale(list(est_centers.values()), list(true_centers.values()))
+    ring_path = os.path.join(OUT_DIR, "final_camera_ring.png")
+    viz.plot_camera_rings(est_centers, true_centers, scale, ring_path,
+                           title=f"Estimated vs ground truth camera centers ({stats['n_registered']} cameras)")
+    print(f"Saved final camera ring plot to {ring_path}")
+
+    err_plot_path = os.path.join(OUT_DIR, "final_error_before_after.png")
+    viz.plot_error_before_after(stats["err_pre_ba"], stats["err_post_ba"], err_plot_path)
+    print(f"Saved final before/after error plot to {err_plot_path}")
+
+    return stats
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("milestone", choices=["0", "1", "2", "3", "4", "5"], help="which milestone check to run")
+    parser.add_argument("milestone", choices=["0", "1", "2", "3", "4", "5", "6"],
+                         help="which milestone check to run")
     args = parser.parse_args()
 
     if args.milestone == "0":
@@ -265,6 +333,8 @@ def main():
         milestone4()
     elif args.milestone == "5":
         milestone5()
+    elif args.milestone == "6":
+        milestone6()
 
 
 if __name__ == "__main__":

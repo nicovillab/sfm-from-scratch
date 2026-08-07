@@ -1,6 +1,7 @@
 """Turning 2D correspondences into 3D points, and checking whether we can trust them."""
 import numpy as np
 import cv2
+from scipy.spatial import cKDTree
 
 
 def triangulate_pair(pts1, pts2, K, R1, t1, R2, t2):
@@ -44,6 +45,22 @@ def cheirality_check(points_3d, R, t):
     """Boolean mask: True where a point has positive depth in both the
     reference camera (identity pose) and camera (R, t)."""
     return positive_depth(points_3d, np.eye(3), np.zeros(3)) & positive_depth(points_3d, R, t)
+
+
+def remove_statistical_outliers(points_3d, colors=None, k=8, std_ratio=2.0):
+    """Drop points whose mean distance to their k nearest neighbors is far
+    above the cloud's typical value (standard point-cloud hygiene, same idea
+    as Open3D's statistical outlier removal). Complements, rather than
+    replaces, the parallax filter applied during triangulation: that catches
+    degenerate rays at the source, this catches whatever still slips through
+    (e.g. a point with fine parallax from its own pair but that lands far
+    from the rest of the surface due to a subtly wrong correspondence)."""
+    tree = cKDTree(points_3d)
+    dists, _ = tree.query(points_3d, k=k + 1)
+    mean_dists = dists[:, 1:].mean(axis=1)
+    threshold = mean_dists.mean() + std_ratio * mean_dists.std()
+    keep = mean_dists < threshold
+    return points_3d[keep], (colors[keep] if colors is not None else None)
 
 
 def write_ply(path, points_3d, colors=None):

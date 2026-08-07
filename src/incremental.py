@@ -17,18 +17,30 @@ import triangulate as tri
 
 MIN_PNP_INLIERS = 30
 MIN_PNP_CORRESPONDENCES = 6
+MIN_TRIANGULATION_PARALLAX_DEG = 0.5
 
 
-def parallax_angles(points_3d, R2, t2):
-    """Angle (degrees) between the two viewing rays to each point, camera 1
-    assumed at the origin with identity rotation."""
+def parallax_angles_general(points_3d, R1, t1, R2, t2):
+    """Angle (degrees) between the two viewing rays to each point, for two
+    cameras at arbitrary poses. Small-baseline triangulation is degenerate:
+    near-parallel rays can both still land within a few pixels of the
+    observed points (passing a reprojection-error check easily) while the 3D
+    position along the rays is barely constrained, producing wild outliers
+    hundreds of units from everything else. Filtering on parallax catches
+    this directly, where a pixel-error threshold alone cannot."""
+    C1 = -R1.T @ t1
     C2 = -R2.T @ t2
-    v1 = points_3d
+    v1 = points_3d - C1
     v2 = points_3d - C2
     v1n = v1 / np.linalg.norm(v1, axis=1, keepdims=True)
     v2n = v2 / np.linalg.norm(v2, axis=1, keepdims=True)
     cos_ang = np.clip(np.sum(v1n * v2n, axis=1), -1.0, 1.0)
     return np.degrees(np.arccos(cos_ang))
+
+
+def parallax_angles(points_3d, R2, t2):
+    """Special case of parallax_angles_general with camera 1 at the origin."""
+    return parallax_angles_general(points_3d, np.eye(3), np.zeros(3), R2, t2)
 
 
 def match_graph_degree(desc_matches, n_images, min_matches=30):
@@ -202,6 +214,9 @@ class Reconstruction:
             errs_k = tri.reprojection_error(points_3d, pts_k, self.K, Rk, tk)
             good = good & (errs_r < 4.0) & (errs_k < 4.0)
 
+            angles = parallax_angles_general(points_3d, Rr, tr, Rk, tk)
+            good = good & (angles > MIN_TRIANGULATION_PARALLAX_DEG)
+
             for (fr, fk), xyz, keep in zip(fresh, points_3d, good):
                 if not keep:
                     continue
@@ -228,6 +243,19 @@ class Reconstruction:
         for img_idx, cam in self.cameras.items():
             centers[img_idx] = -cam["R"].T @ cam["t"]
         return centers
+
+    def sample_colors(self, color_images):
+        """RGB color for each point, sampled from the pixel of its first
+        observation (color_images are BGR, as loaded by cv2.imread)."""
+        colors = np.empty((self.n_points(), 3), dtype=np.uint8)
+        for point_id, obs in enumerate(self.point_obs):
+            img_idx, feat_idx = obs[0]
+            x, y = self.kp[img_idx][feat_idx].pt
+            h, w = color_images[img_idx].shape[:2]
+            px = min(max(int(round(x)), 0), w - 1)
+            py = min(max(int(round(y)), 0), h - 1)
+            colors[point_id] = color_images[img_idx][py, px][::-1]
+        return colors
 
 
 def run_incremental(names, kp, all_matches, K, match_ranked_pairs, verbose=True):
