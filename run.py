@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 import io_utils
 import features
+import two_view
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data", "templeSparseRing")
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
@@ -56,15 +57,44 @@ def milestone1():
         print(f"Saved match visualization to {out_path}")
 
 
+def milestone2():
+    names, gray, color, cams = io_utils.load_dataset(DATA_DIR)
+    kp, desc = features.detect_all(gray)
+
+    # Skip the (1,11) near-duplicate-viewpoint pair found in milestone 1 --
+    # huge match count but ~zero baseline, not representative of a normal pair.
+    test_pairs = [(11, 12), (6, 7), (0, 1)]
+
+    for i, j in test_pairs:
+        matches = features.match_ratio_test(desc[i], desc[j], ratio=0.7)
+        pts1, pts2 = features.matched_points(kp[i], kp[j], matches)
+
+        K = cams[names[i]]["K"]
+        R_est, t_est, E, inlier_mask, inlier_ratio = two_view.estimate_pose(pts1, pts2, K)
+
+        R1, t1 = cams[names[i]]["R"], cams[names[i]]["t"]
+        R2, t2 = cams[names[j]]["R"], cams[names[j]]["t"]
+        R_true, t_true = two_view.relative_pose(R1, t1, R2, t2)
+
+        rot_err = two_view.rotation_error_deg(R_est, R_true)
+        t_err = two_view.translation_angle_error_deg(t_est, t_true)
+
+        print(f"{names[i]} <-> {names[j]}: {len(matches)} matches, "
+              f"inlier ratio {inlier_ratio:.2f}, "
+              f"rotation error {rot_err:.2f} deg, translation direction error {t_err:.2f} deg")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("milestone", choices=["0", "1"], help="which milestone check to run")
+    parser.add_argument("milestone", choices=["0", "1", "2"], help="which milestone check to run")
     args = parser.parse_args()
 
     if args.milestone == "0":
         milestone0()
     elif args.milestone == "1":
         milestone1()
+    elif args.milestone == "2":
+        milestone2()
 
 
 if __name__ == "__main__":

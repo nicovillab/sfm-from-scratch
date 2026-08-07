@@ -1,5 +1,6 @@
 """SIFT feature detection and ratio-test matching."""
 import cv2
+import numpy as np
 
 
 def detect_sift(image):
@@ -44,6 +45,13 @@ def detect_all(gray_images):
         keypoints.append(kp)
         descriptors.append(desc)
     return keypoints, descriptors
+
+
+def matched_points(kp1, kp2, matches):
+    """Pixel coordinates of matched keypoints, as parallel (N,2) float32 arrays."""
+    pts1 = np.float32([kp1[m.queryIdx].pt for m in matches])
+    pts2 = np.float32([kp2[m.trainIdx].pt for m in matches])
+    return pts1, pts2
 
 
 def pairwise_matches(descriptors, ratio=0.7):
