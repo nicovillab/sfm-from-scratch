@@ -1,6 +1,9 @@
 data/
 outputs/*
-!outputs/.gitkeep
+!outputs/turntable.gif
+!outputs/final_cloud.ply
+!outputs/final_camera_ring.png
+!outputs/final_error_before_after.png
 __pycache__/
 *.pyc
 .venv/
