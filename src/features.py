@@ -3,9 +3,16 @@ import cv2
 import numpy as np
 
 
-def detect_sift(image):
-    """Run SIFT on a grayscale image. Returns (keypoints, descriptors)."""
-    sift = cv2.SIFT_create()
+def detect_sift(image, contrast_threshold=0.02):
+    """Run SIFT on a grayscale image. Returns (keypoints, descriptors).
+
+    The default OpenCV contrastThreshold (0.04) leaves the sparsely-textured
+    temple surface with too few keypoints for later images to find enough
+    tracked correspondences during incremental registration (milestone 4);
+    0.02 roughly doubles keypoint count and noticeably improves match
+    coverage between non-adjacent pairs without degrading match quality.
+    """
+    sift = cv2.SIFT_create(contrastThreshold=contrast_threshold)
     keypoints, descriptors = sift.detectAndCompute(image, None)
     return keypoints, descriptors
 

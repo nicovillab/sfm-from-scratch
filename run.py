@@ -12,8 +12,22 @@ import io_utils
 import features
 import two_view
 import triangulate
+import incremental
+import evaluate
+import viz
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data", "templeSparseRing")
+# Milestones 0-3 only ever look at 1-3 image pairs, so TempleSparseRing (fast,
+# 16 images) was fine for them. Milestone 4 needs the whole match graph to
+# stay connected as cameras are added one at a time -- and TempleSparseRing's
+# 16 views turned out to be a genuinely sparse, non-uniform sampling (see
+# templeSR_ang.txt: gaps up to ~120 degrees between "adjacent" filenames)
+# where several honestly-posed cameras only ever have 10-20 total
+# correspondences against the rest of the reconstruction, well short of a
+# trustworthy PnP inlier count. TempleRing (47 views, ~7-8 degree spacing)
+# gives the incremental loop enough overlap to grow reliably, and the spec
+# itself suggests moving to it once the two-view pipeline works.
+RING_DATA_DIR = os.path.join(os.path.dirname(__file__), "data", "templeRing")
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
 
 
@@ -135,9 +149,57 @@ def milestone3():
     print(f"Saved scatter plot to {fig_path}")
 
 
+def build_matches_and_kp(gray):
+    kp, desc = features.detect_all(gray)
+    matches = features.pairwise_matches(desc, ratio=0.7)
+    ranked_pairs = [pair for pair, m in sorted(matches.items(), key=lambda kv: -len(kv[1]))]
+    return kp, matches, ranked_pairs
+
+
+def milestone4():
+    names, gray, color, cams = io_utils.load_dataset(RING_DATA_DIR)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    K = cams[names[0]]["K"]
+
+    kp, matches, ranked_pairs = build_matches_and_kp(gray)
+
+    recon, log = incremental.run_incremental(names, kp, matches, K, ranked_pairs)
+
+    print(f"\nRegistered {len(recon.cameras)}/{len(names)} cameras, "
+          f"{recon.n_points()} 3D points, "
+          f"final mean reprojection error {recon.mean_reprojection_error():.3f}px")
+
+    ref_name = names[log[0][0]]
+    rot_errors = evaluate.rotation_errors_deg(recon, cams, names, ref_name)
+    print("Per-camera rotation error vs ground truth:")
+    for img_idx in sorted(rot_errors):
+        print(f"  {names[img_idx]}: {rot_errors[img_idx]:.2f} deg")
+    print(f"Mean rotation error: {np.mean(list(rot_errors.values())):.2f} deg")
+
+    true_poses = evaluate.true_poses_in_ref_frame(cams, names, ref_name)
+    est_centers = recon.camera_centers()
+    true_centers = {i: true_poses[names[i]]["C"] for i in recon.cameras}
+    scale = evaluate.fit_scale(list(est_centers.values()), list(true_centers.values()))
+    print(f"Fitted scale (estimated world units per true world unit): {scale:.4f}")
+
+    ring_path = os.path.join(OUT_DIR, "milestone4_camera_ring.png")
+    viz.plot_camera_rings(est_centers, true_centers, scale, ring_path,
+                           title=f"Camera centers: estimated vs ground truth ({len(recon.cameras)} cameras)")
+    print(f"Saved camera ring plot to {ring_path}")
+
+    err_path = os.path.join(OUT_DIR, "milestone4_reprojection_error.png")
+    viz.plot_reprojection_log(log, names, err_path)
+    print(f"Saved reprojection error curve to {err_path}")
+
+    points_3d = np.array(recon.points_3d)
+    ply_path = os.path.join(OUT_DIR, "milestone4_full_cloud.ply")
+    triangulate.write_ply(ply_path, points_3d)
+    print(f"Saved full point cloud to {ply_path} ({len(points_3d)} points)")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("milestone", choices=["0", "1", "2", "3"], help="which milestone check to run")
+    parser.add_argument("milestone", choices=["0", "1", "2", "3", "4"], help="which milestone check to run")
     args = parser.parse_args()
 
     if args.milestone == "0":
@@ -148,6 +210,8 @@ def main():
         milestone2()
     elif args.milestone == "3":
         milestone3()
+    elif args.milestone == "4":
+        milestone4()
 
 
 if __name__ == "__main__":
