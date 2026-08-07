@@ -15,6 +15,7 @@ import triangulate
 import incremental
 import evaluate
 import viz
+import bundle
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data", "templeSparseRing")
 # Milestones 0-3 only ever look at 1-3 image pairs, so TempleSparseRing (fast,
@@ -197,9 +198,59 @@ def milestone4():
     print(f"Saved full point cloud to {ply_path} ({len(points_3d)} points)")
 
 
+def milestone5():
+    import time
+
+    names, gray, color, cams = io_utils.load_dataset(RING_DATA_DIR)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    K = cams[names[0]]["K"]
+
+    kp, matches, ranked_pairs = build_matches_and_kp(gray)
+    recon, log = incremental.run_incremental(names, kp, matches, K, ranked_pairs, verbose=False)
+    ref_name = names[log[0][0]]
+
+    err_pre = recon.mean_reprojection_error()
+    print(f"Pre-BA: {len(recon.cameras)} cameras, {recon.n_points()} points, "
+          f"mean reprojection error {err_pre:.4f}px")
+
+    rot_pre = evaluate.rotation_errors_deg(recon, cams, names, ref_name)
+    print(f"Pre-BA mean rotation error vs ground truth: {np.mean(list(rot_pre.values())):.2f} deg")
+
+    t0 = time.time()
+    cameras_ba, points_ba, err_before, err_after = bundle.run_bundle_adjustment(
+        recon, log[0][0], max_nfev=60)
+    print(f"Bundle adjustment took {time.time() - t0:.1f}s")
+
+    recon.cameras = cameras_ba
+    recon.points_3d = points_ba
+
+    print(f"Post-BA mean reprojection error: {err_after:.4f}px "
+          f"(least_squares-reported: before {err_before:.4f}px, after {err_after:.4f}px)")
+
+    rot_post = evaluate.rotation_errors_deg(recon, cams, names, ref_name)
+    print(f"Post-BA mean rotation error vs ground truth: {np.mean(list(rot_post.values())):.2f} deg")
+
+    err_plot_path = os.path.join(OUT_DIR, "milestone5_error_before_after.png")
+    viz.plot_error_before_after(err_before, err_after, err_plot_path)
+    print(f"Saved before/after error plot to {err_plot_path}")
+
+    true_poses = evaluate.true_poses_in_ref_frame(cams, names, ref_name)
+    est_centers = recon.camera_centers()
+    true_centers = {i: true_poses[names[i]]["C"] for i in recon.cameras}
+    scale = evaluate.fit_scale(list(est_centers.values()), list(true_centers.values()))
+    ring_path = os.path.join(OUT_DIR, "milestone5_camera_ring.png")
+    viz.plot_camera_rings(est_centers, true_centers, scale, ring_path,
+                           title=f"Camera centers after BA ({len(recon.cameras)} cameras)")
+    print(f"Saved post-BA camera ring plot to {ring_path}")
+
+    ply_path = os.path.join(OUT_DIR, "milestone5_full_cloud.ply")
+    triangulate.write_ply(ply_path, np.asarray(recon.points_3d))
+    print(f"Saved post-BA point cloud to {ply_path}")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("milestone", choices=["0", "1", "2", "3", "4"], help="which milestone check to run")
+    parser.add_argument("milestone", choices=["0", "1", "2", "3", "4", "5"], help="which milestone check to run")
     args = parser.parse_args()
 
     if args.milestone == "0":
@@ -212,6 +263,8 @@ def main():
         milestone3()
     elif args.milestone == "4":
         milestone4()
+    elif args.milestone == "5":
+        milestone5()
 
 
 if __name__ == "__main__":
