@@ -23,7 +23,10 @@ Dataset: [Middlebury TempleRing](https://vision.middlebury.edu/mview/data/)
 (47 views around a plaster temple model, calibrated intrinsics and ground-truth
 poses provided for evaluation only).
 
-<img src="outputs/final_camera_ring.png" width="420"> <img src="outputs/final_error_before_after.png" width="420">
+
+<img width="2578" height="1200" alt="Graphs" src="https://github.com/user-attachments/assets/18f0f781-d33d-47e2-a388-028dfce9cbc3" />
+
+
 
 ## How it works
 
